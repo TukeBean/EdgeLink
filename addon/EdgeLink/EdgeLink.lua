@@ -659,9 +659,10 @@ end
 
 ---------------------------------------------------------------------------
 -- Gathering nodes, learned from your own gathering and kept between sessions
--- (EdgeLinkDB.nodes[mapID] = { {kind, name, x, y, count}, ... }).
+-- (EdgeLinkDB.nodes[mapID] = { {kind, name, x, y, count, itemID}, ... }).
 -- kind: H herb, M ore/mining, F fishing spot, T treasure/chest.
---   W  kind  name  "x,y,count;x,y,count;..."   (current zone only)
+-- itemID: the herb or ore the node dropped (learned from loot), so the map can show its icon.
+--   W  kind  name  "x,y,count;x,y,count;..."  itemID   (current zone only; itemID may be empty)
 ---------------------------------------------------------------------------
 ns.nodeDB = ns.nodeDB or {}
 local NODE_RADIUS = { H = 0.01, M = 0.01, T = 0.01, F = 0.02 } -- merge distance in map units
@@ -700,17 +701,18 @@ end
 local function CollectNodes(out, mapID)
     local list = mapID and ns.nodeDB[mapID]
     if not list then return end
-    local groups, keys = {}, {}
+    local groups, keys, items = {}, {}, {}
     for _, n in ipairs(list) do
         local key = n[1] .. "\t" .. n[2]
         if not groups[key] then groups[key] = {}; keys[#keys + 1] = key end
         local g = groups[key]
         g[#g + 1] = string.format("%.3f,%.3f,%d", n[3], n[4], n[5])
+        if not items[key] and tonumber(n[6]) then items[key] = tonumber(n[6]) end
     end
     table.sort(keys)
     for _, key in ipairs(keys) do
         local kind, name = key:match("^(.-)\t(.*)$")
-        rec(out, "W", kind, name, concat(groups[key], ";"))
+        rec(out, "W", kind, name, concat(groups[key], ";"), items[key] or "")
     end
 end
 
@@ -1461,6 +1463,38 @@ function ns.PlaceStrip()
     strip:SetPoint(point, UIParent, point, 0, 0)
 end
 
+-- Brightness, contrast and gamma are applied to the whole picture, strip included, so the companion
+-- can't read the strip unless they are at their defaults. Warn in chat once, and again if they change.
+local PICTURE_CVARS = { "Gamma", "Brightness", "Contrast" }
+local function CVarGet(name)
+    local f = (C_CVar and C_CVar.GetCVar) or GetCVar
+    local ok, v = pcall(f, name)
+    return ok and v or nil
+end
+local function CVarDefault(name)
+    local f = (C_CVar and C_CVar.GetCVarDefault) or GetCVarDefault
+    if not f then return nil end
+    local ok, v = pcall(f, name)
+    return ok and v or nil
+end
+function ns.PictureChanges()
+    local off = {}
+    for _, name in ipairs(PICTURE_CVARS) do
+        local v, d = tonumber(CVarGet(name)), tonumber(CVarDefault(name))
+        if v and d and math.abs(v - d) > 0.001 then off[#off + 1] = name .. " " .. v .. " (default " .. d .. ")" end
+    end
+    return off
+end
+function ns.CheckPicture(force)
+    local off = ns.PictureChanges()
+    local key = table.concat(off, ", ")
+    if #off > 0 and (force or key ~= ns.pictureWarned) then
+        print("|cffff9f3fEdgeLink|r WoW's " .. key .. " also changes the colours of the EdgeLink strip, so the Edge can't read it. " ..
+              "Set it back to default in WoW's graphics options, or type /edgelink picture reset.")
+    end
+    ns.pictureWarned = key
+end
+
 local function CreateStrip()
     strip = CreateFrame("Frame", "EdgeLinkStrip", UIParent)
     if strip.SetIgnoreParentScale then strip:SetIgnoreParentScale(true) end
@@ -1596,6 +1630,7 @@ local DIRTY_EVENTS = {
 local AREA_EVENTS = { QUEST_ACCEPTED = true, QUEST_REMOVED = true, QUEST_TURNED_IN = true }
 for e in pairs(AREA_EVENTS) do pcall(events.RegisterEvent, events, e) end
 events:RegisterEvent("PLAYER_LOGIN")
+pcall(events.RegisterEvent, events, "CVAR_UPDATE")
 events:RegisterEvent("DISPLAY_SIZE_CHANGED")
 events:RegisterEvent("UI_SCALE_CHANGED")
 for _, e in ipairs(DIRTY_EVENTS) do
@@ -1615,7 +1650,7 @@ local function SpellName(spellID)
     if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(spellID) end
     if GetSpellInfo then return (GetSpellInfo(spellID)) end
 end
-local pendingGather, lastGatherAt = nil, 0
+local pendingGather, lastGatherAt, lastNode = nil, 0, nil
 -- Recent casts on named targets, for '/edgelink casts' (diagnostics; not saved).
 ns.castLog = {}
 local function LogCast(spellID, spellName, target)
@@ -1629,8 +1664,25 @@ function ns.LootKind(classID, subClassID)
     if subClassID == 7 then return "M" end
     return nil
 end
+-- The herb or ore in the loot window, for a node of this kind.
+local function LootItem(kind)
+    if not GetNumLootItems or not ItemInfoInstant then return nil end
+    for i = 1, GetNumLootItems() do
+        local link = GetLootSlotLink and GetLootSlotLink(i)
+        local itemID = link and tonumber(link:match("item:(%d+)"))
+        if itemID and ns.LootKind(select(6, ItemInfoInstant(itemID))) == kind then return itemID end
+    end
+end
+ns.LootItem = LootItem
 local function LootFallback()
-    if GetTime() - lastGatherAt < 5 then return end            -- the cast path already recorded this one
+    if GetTime() - lastGatherAt < 5 then
+        -- The cast path recorded this node a moment ago: note what it dropped, once, for its map icon.
+        if lastNode and not lastNode[6] and (lastNode[1] == "H" or lastNode[1] == "M") then
+            local itemID = LootItem(lastNode[1])
+            if itemID then lastNode[6] = itemID; dirty = true end
+        end
+        return
+    end
     if not GetNumLootItems or not GetLootSourceInfo then return end
     local ok, guid = pcall(GetLootSourceInfo, 1)
     if not ok or type(guid) ~= "string" or not guid:find("^GameObject") then return end
@@ -1643,7 +1695,11 @@ local function LootFallback()
             if kind then
                 local mapID, x, y = PlayerSpot()
                 local nodeName = (GetLootSlotInfo and select(2, GetLootSlotInfo(i))) or name or (kind == "H" and "Herb" or "Ore")
-                if mapID and ns.RecordGather(ns.nodeDB, kind, nodeName, mapID, x, y) then dirty = true; lastGatherAt = GetTime() end
+                local n = mapID and ns.RecordGather(ns.nodeDB, kind, nodeName, mapID, x, y)
+                if n then
+                    if not n[6] then n[6] = itemID end
+                    dirty = true; lastGatherAt = GetTime(); lastNode = n
+                end
                 return
             end
         end
@@ -1666,7 +1722,8 @@ gather:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
         -- (unit, castGUID, spellID)
         if a1 ~= "player" or not pendingGather or pendingGather.guid ~= a2 then return end
         local mapID, x, y = PlayerSpot()
-        if mapID and ns.RecordGather(ns.nodeDB, pendingGather.kind, pendingGather.name, mapID, x, y) then dirty = true; lastGatherAt = GetTime() end
+        local n = mapID and ns.RecordGather(ns.nodeDB, pendingGather.kind, pendingGather.name, mapID, x, y)
+        if n then dirty = true; lastGatherAt = GetTime(); lastNode = n end
         pendingGather = nil
     elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
         if a1 == "player" then pendingGather = nil end
@@ -1707,6 +1764,9 @@ events:SetScript("OnEvent", function(_, event, ...)
         strip:SetShown(EdgeLinkDB.enabled)
         strip:SetScript("OnUpdate", OnUpdate)
         ns.BindInput()
+        if C_Timer and C_Timer.After then C_Timer.After(3, function() ns.CheckPicture() end) else ns.CheckPicture() end
+    elseif event == "CVAR_UPDATE" then
+        ns.CheckPicture()
     elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
         if strip then ApplyScale() end
     else
@@ -2143,6 +2203,20 @@ SlashCmdList.EDGELINK = function(msg)
         else
             print("|cff7fd4ffEdgeLink|r /edgelink corner tl||tr||bl||br  (now: " .. (EdgeLinkDB.corner or "tl") .. ")")
         end
+    elseif cmd == "picture" then
+        if arg == "reset" then
+            local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+            for _, name in ipairs(PICTURE_CVARS) do
+                local d = CVarDefault(name)
+                if d then pcall(set, name, d) end
+            end
+        end
+        if #ns.PictureChanges() == 0 then
+            print("|cff7fd4ffEdgeLink|r Brightness, contrast and gamma are at their defaults: they don't affect the strip.")
+        else
+            ns.CheckPicture(true)
+        end
+        return
     elseif cmd == "rate" and tonumber(arg) then
         EdgeLinkDB.pageInterval = math.max(0.03, tonumber(arg))
     elseif cmd == "refresh" then
@@ -2211,6 +2285,7 @@ SlashCmdList.EDGELINK = function(msg)
     print("  /edgelink on || off  -  show or hide the strip")
     print("  /edgelink corner tl || tr || bl || br  -  move the strip to another corner")
     print("  /edgelink refresh  -  send everything again")
+    print("  /edgelink picture [reset]  -  check (or reset) brightness, contrast and gamma, which change the strip's colours")
     print("  /edgelink services on || off,  friends on || off,  areas [on || off]")
     print("  /edgelink nodes [clear],  casts,  recipes,  rate <seconds>")
 end

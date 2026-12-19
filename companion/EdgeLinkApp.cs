@@ -131,7 +131,7 @@ namespace EdgeLink
         readonly Settings settings;
         readonly Bridge bridge;
         readonly NotifyIcon tray;
-        readonly ToolStripMenuItem statusItem, startupItem, inputItem, updateItem;
+        readonly ToolStripMenuItem statusItem, startupItem, inputItem, updateItem, checkItem;
         readonly ToolStripSeparator updateSep;
         readonly System.Windows.Forms.Timer timer;
         System.Threading.Timer updateTimer;
@@ -192,11 +192,13 @@ namespace EdgeLink
             updateItem.Font = new Font(updateItem.Font, FontStyle.Bold);
             updateItem.Click += delegate { OfferUpdate(); };
             updateSep = new ToolStripSeparator { Visible = false };
+            checkItem = new ToolStripMenuItem("Check for updates", null, delegate { CheckForUpdatesNow(); });
 
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add(updateItem);
             menu.Items.Add(updateSep);
             menu.Items.Add(statusItem);
+            menu.Items.Add(checkItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Open widget in browser", null, delegate { OpenUrl("http://localhost:" + settings.Port + "/"); }));
             menu.Items.Add(new ToolStripMenuItem("Install widget in iCUE", null, delegate { InstallWidget(); }));
@@ -274,6 +276,46 @@ namespace EdgeLink
                 return;
             }
             App.Log("Update from tray: " + updater.StartInstall(r.Version));
+        }
+
+        // Tray "Check for updates": ask GitHub now (even with CheckUpdates=false) and always answer.
+        void CheckForUpdatesNow()
+        {
+            checkItem.Enabled = false;
+            checkItem.Text = "Checking for updates...";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Updater.CheckResult r;
+                try { r = updater.CheckNow(); }
+                catch (Exception ex) { r = new Updater.CheckResult { Status = "error", Error = ex.Message, CheckedAt = DateTime.Now }; }
+                ui.Post(delegate { ShowCheckResult(r); }, null);
+            });
+        }
+
+        void ShowCheckResult(Updater.CheckResult r)
+        {
+            checkItem.Enabled = true;
+            checkItem.Text = "Check for updates";
+            App.Log("Manual update check: " + r.Status + (r.Newest != null ? ", newest " + r.Newest.Tag : "") + (r.Error != null ? " - " + r.Error : ""));
+            string mine = updater.Current.ToString(3);
+            if (r.Status == "available" && r.Newest != null)
+            {
+                // Same path as the "Update available" item (the automatic check announces each version only once)
+                updateRelease = r.Newest;
+                updateItem.Text = "Update available: " + r.Newest.Tag;
+                updateItem.Visible = updateSep.Visible = true;
+                OfferUpdate();
+            }
+            else if (r.Status == "uptodate")
+                MessageBox.Show("You're running the latest version of EdgeLink (" + mine + ").\n\nChecked at " + r.CheckedAt.ToString("t") + ".",
+                    "EdgeLink update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else if (r.Status == "error")
+            {
+                if (MessageBox.Show("EdgeLink couldn't check for updates.\n\n" + (r.Error ?? "Unknown error") + "\n\nOpen the releases page instead?",
+                    "EdgeLink update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) OpenUrl(Updater.ReleasesPage);
+            }
+            else
+                MessageBox.Show("An update is already being installed (" + r.Status + ").", "EdgeLink update", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         static X509Certificate2 FindCertificate()

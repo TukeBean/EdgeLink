@@ -166,6 +166,12 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .pi.F.unk { background: #6a7684; } .pi.Q.done { background: #4cd97b; }
 .pi.gH { background: #5fd35f; } .pi.gM { background: #c98a4b; } .pi.gF { background: #4fb3ff; } .pi.gT { background: #e8c15a; }
 .pins .pi.g { width: 18px; height: 18px; font-size: 11px; border-width: 1.5px; opacity: .95; }
+/* Gathering nodes with the item's own icon: rounded square, border keeps the herb/ore colour */
+.pins .pi.g.ic { width: 24px; height: 24px; border-radius: 5px; border-width: 2px; padding: 0; overflow: hidden; background: #000; opacity: 1; }
+.pins .pi.gH.ic { border-color: #5fd35f; } .pins .pi.gM.ic { border-color: #c98a4b; }
+.pins .pi.g.ic img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pins .pi.g.ic b { display: none; }
+.pins.small .pi.g.ic { width: 15px; height: 15px; border-radius: 3px; border-width: 1px; }
 /* Professions */
 #v-prof { overflow: hidden; }
 #prof { display: flex; gap: 18px; height: 100%; }

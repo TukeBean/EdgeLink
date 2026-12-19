@@ -332,7 +332,7 @@ namespace EdgeLink
                             if (pts.Length > 0) pts.Append(',');
                             pts.Append('[').Append(Json.Num(v[0])).Append(',').Append(Json.Num(v[1])).Append(',').Append(Json.Num(v[2])).Append(']');
                         }
-                        nodes.Add("{\"kind\":" + Json.Esc(F(f, 1)) + ",\"name\":" + Json.Esc(F(f, 2)) + ",\"pts\":[" + pts + "]}");
+                        nodes.Add("{\"kind\":" + Json.Esc(F(f, 1)) + ",\"name\":" + Json.Esc(F(f, 2)) + ",\"item\":" + Json.Num(F(f, 4)) + ",\"pts\":[" + pts + "]}");
                         break;
                     case "R":
                         areas.Add("{\"quest\":" + Json.Num(F(f, 1)) + ",\"map\":" + Json.Num(F(f, 2)) +
@@ -1283,9 +1283,9 @@ namespace EdgeLink
             }
             else if (cornerShifted != null || (nearX >= 0 && exactX < 0))
             {
-                r.Hint = "strip colours changed (HDR?)";
+                r.Hint = "strip colours changed (WoW gamma?)";
                 r.Advice = "Something on screen looks like the strip but its colours are off by " + (cornerShifted != null ? shiftedBy : nearDiff) +
-                           ". Turn off HDR / Auto HDR, night light and colour filters (NVIDIA Digital Vibrance or Filters, AMD colour enhancement, ReShade).";
+                           ". Something changes the game's picture before it reaches the screen. Most often WoW's own Brightness, Contrast or Gamma is not at its default: type /edgelink picture in game (/edgelink picture reset fixes it). Otherwise an in-game filter or injector: NVIDIA Freestyle / Game Filters (Alt+F3), AMD Radeon filters or ReShade. Windows display settings (HDR, Auto HDR, night light) don't affect EdgeLink.";
             }
             else if (exactX >= 0)
             {
@@ -1525,7 +1525,7 @@ namespace EdgeLink
         IntPtr loggedHwnd;
         string loggedGeometry = "";
         bool loggedIconic, streamLive;
-        int lastLoggedCorner = -1, probesRun, geometryCounter;
+        int lastLoggedCorner = -1, probesRun, probesUnchanged, geometryCounter;
         DateTime wowSeenUtc, lastGoodPageUtc, nextProbeUtc, nextErrorLogUtc;
         string lastProbeText = "";
         long minuteOk;
@@ -1555,6 +1555,7 @@ namespace EdgeLink
             lastLoggedCorner = -1;
             streamLive = false;
             probesRun = 0;
+            probesUnchanged = 0;
             lastProbeText = "";
             wowSeenUtc = now;
             nextProbeUtc = now.AddSeconds(8);
@@ -1625,19 +1626,39 @@ namespace EdgeLink
             if (now >= nextProbeUtc && (now - lastGoodPageUtc).TotalSeconds > 5 && !Native.IsIconic(hwnd))
             {
                 probesRun++;
-                nextProbeUtc = now.AddSeconds(probesRun < 3 ? 60 : 300);
                 CaptureProbe.Result r = CaptureProbe.Run(hwnd, false);
+                // A fading or half-drawn strip (loading screen, UI fade, /reload) looks "off" for a moment:
+                // only report changed colours or bad data if it is still like that half a second and a second later.
+                for (int i = 0; i < 2 && (r.Hint == "strip unreadable" || (r.Hint != null && r.Hint.StartsWith("strip colours"))); i++)
+                {
+                    Thread.Sleep(500);
+                    CaptureProbe.Result again = CaptureProbe.Run(hwnd, false);
+                    if (again.Hint != r.Hint) { r = again; break; }
+                }
                 captureHint = r.Hint;
                 string text = r.Advice + " | " + string.Join(" | ", r.Lines.ToArray());
                 string withoutNumbers = System.Text.RegularExpressions.Regex.Replace(text, @"\d+", "#");
                 if (withoutNumbers != lastProbeText)
                 {
                     lastProbeText = withoutNumbers;
-                    Log("Capture check: no strip read for " + (lastGoodPageUtc == DateTime.MinValue ? "the whole session" : (int)(now - lastGoodPageUtc).TotalSeconds + " s") +
-                        ". " + r.Advice);
+                    probesUnchanged = 0;
+                    if (r.Hint == null) Log("Capture check: " + r.Advice);
+                    else
+                    {
+                        // Count from when WoW appeared, not from a page read in an earlier WoW session
+                        bool readThisSession = lastGoodPageUtc > wowSeenUtc;
+                        int secs = (int)(now - (readThisSession ? lastGoodPageUtc : wowSeenUtc)).TotalSeconds;
+                        Log("Capture check: " + (readThisSession ? "no strip read for " + secs + " s" : "no strip read since WoW appeared " + secs + " s ago") + ". " + r.Advice);
+                    }
                     foreach (string line in r.Lines) Log("   " + line);
                 }
-                else Log("Capture check: unchanged (" + (r.Hint ?? "ok") + ")");
+                else
+                {
+                    probesUnchanged++;
+                    if (probesUnchanged <= 3) Log("Capture check: unchanged (" + (r.Hint ?? "ok") + ")" + (probesUnchanged == 3 ? " - checking every 30 minutes until something changes" : ""));
+                }
+                // 8 s after WoW appears, then every minute, then every 5 minutes; every 30 minutes once nothing changes
+                nextProbeUtc = now.AddSeconds(probesRun < 3 ? 60 : probesUnchanged >= 3 ? 1800 : 300);
             }
         }
 
@@ -1692,7 +1713,10 @@ namespace EdgeLink
                         lastError = ex.Message;
                         bool first;
                         lock (loggedExceptions) first = loggedExceptions.Count < 20 && loggedExceptions.Add(ex.GetType().Name + ": " + ex.Message);
-                        if (first) Log("Capture error (logged once): " + ex);
+                        System.ComponentModel.Win32Exception wex = ex as System.ComponentModel.Win32Exception;
+                        if (first) Log(wex != null && wex.NativeErrorCode == 6
+                            ? "Screen capture refused by Windows (\"The handle is invalid\"): the screen was locked, a UAC prompt was showing, or WoW was closing. Harmless; EdgeLink keeps retrying. Logged once."
+                            : "Capture error (logged once): " + ex);
                         Thread.Sleep(500);
                     }
                     Thread.Sleep(IntervalMs);

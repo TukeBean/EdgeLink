@@ -218,9 +218,53 @@ namespace EdgeLink
             return req;
         }
 
+        // Outcome of the most recent check, for the tray's "Check for updates".
+        public class CheckResult
+        {
+            public string Status;          // uptodate, available, error, or an install state (confirming, downloading, ...)
+            public string Error;
+            public Release Newest;         // newest release above the running version, or null
+            public DateTime CheckedAt;
+        }
+
+        readonly object checkLock = new object();
+
+        public CheckResult Result()
+        {
+            lock (gate)
+            {
+                CheckResult r = new CheckResult();
+                r.Status = status; r.Error = error; r.CheckedAt = checkedAt;
+                r.Newest = newer.Count > 0 ? newer[0] : null;
+                return r;
+            }
+        }
+
+        // User-started check: waits for a check already running instead of skipping, and reuses a result
+        // under 10 s old (clicking twice doesn't cost GitHub two requests). Never starts during an install.
+        public CheckResult CheckNow()
+        {
+            lock (checkLock)
+            {
+                bool fresh;
+                lock (gate) fresh = (status == "uptodate" || status == "available") && (DateTime.Now - checkedAt).TotalSeconds < 10;
+                if (!fresh && !Installing()) CheckCore();
+            }
+            return Result();
+        }
+
+        // Timer and widget checks. Only one check runs at a time; a second caller waits for it.
         public void Check()
         {
-            if (Busy()) return;
+            lock (checkLock)
+            {
+                if (Installing()) return;
+                CheckCore();
+            }
+        }
+
+        void CheckCore()
+        {
             Set("checking", null, 0);
             try
             {

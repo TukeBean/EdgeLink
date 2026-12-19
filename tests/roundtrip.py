@@ -239,11 +239,13 @@ def main():
     assert len(lst) == 5, len(lst)
     assert lst[1][5] == 2 and abs(lst[1][3] - 0.402) < 1e-9, (lst[1][3], lst[1][5])
     assert lst[5][5] == 2
+    lst[1][6] = 2447                                    # Peacebloom node learned its loot item
     lua.globals().EdgeLink.nodeDB = db
     t3 = ns.BuildSnapshot().decode()
     wl = [l.split("\t") for l in t3.split("\n") if l.startswith("W\t")]
     assert [(w[1], w[2]) for w in wl] == [("F", "Fishing spot"), ("H", "Peacebloom"), ("H", "Silverleaf"), ("M", "Copper Vein")], wl
     assert wl[1][3] == "0.402,0.502,2;0.600,0.300,1", wl[1]
+    assert wl[1][4] == "2447" and wl[3][4] == "", (wl[1], wl[3])   # item id per node name; empty when not learned yet
     lua.globals().EdgeLink.nodeDB = lua.eval("{}")
     print("gathering nodes ok:", [(w[1], w[2], w[3]) for w in wl])
     # Quest area sampling against the fake QuestPOIFrame

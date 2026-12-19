@@ -148,6 +148,27 @@ static class UpdateTest
         Ok(u3.StateJson().Contains("\"canInstall\":false"), "dev copy cannot self-install");
         Ok(u3.StartInstall("1.9.0").Contains("\"ok\":false"), "install refused for a dev copy");
 
+        Console.WriteLine("manual check (tray)");
+        feed = feedOk;
+        Updater m = new Updater { Feed = Base + "/releases", Current = new Version(1, 8, 0, 0), ExeDir = work, DataDir = Path.Combine(work, "m") };
+        int told = 0;
+        m.OnAvailable = delegate { told++; };
+        m.Check();
+        Updater.CheckResult mr = m.CheckNow();
+        Ok(mr.Status == "available" && mr.Newest != null && mr.Newest.Version == "1.9.0", "manual check after the timer already announced 1.9.0 still reports it: " + mr.Status);
+        Ok(told == 1, "the version was announced once, got " + told);
+        Updater upToDate = new Updater { Feed = Base + "/releases", Current = new Version(1, 9, 0, 0), ExeDir = work, DataDir = Path.Combine(work, "n") };
+        Updater.CheckResult ur = upToDate.CheckNow();
+        Ok(ur.Status == "uptodate" && ur.Newest == null && ur.CheckedAt > DateTime.Now.AddMinutes(-1), "running the newest: up to date, with a check time");
+        Updater badFeed = new Updater { Feed = "http://example.com/releases", Current = new Version(1, 8, 0, 0), ExeDir = work, DataDir = Path.Combine(work, "o") };
+        Updater.CheckResult br = badFeed.CheckNow();
+        Ok(br.Status == "error" && !string.IsNullOrEmpty(br.Error), "a failed check reports its reason: " + br.Error);
+        Updater both = new Updater { Feed = Base + "/releases", Current = new Version(1, 8, 0, 0), ExeDir = work, DataDir = Path.Combine(work, "p") };
+        Updater.CheckResult ra = null, rb = null;
+        Thread ta = new Thread(() => { ra = both.CheckNow(); }), tb = new Thread(() => { both.Check(); rb = both.Result(); });
+        ta.Start(); tb.Start(); ta.Join(); tb.Join();
+        Ok(ra != null && rb != null && ra.Status == "available" && rb.Status == "available", "timer and manual check at the same time both end with the result");
+
         http.Stop();
         Console.WriteLine(fails == 0 ? "UPDATE OK" : fails + " FAILED");
         return fails == 0 ? 0 : 1;

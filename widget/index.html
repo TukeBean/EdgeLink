@@ -1041,6 +1041,41 @@ function edgeLinkApp() {
   function shownOn(k, frame) { if (k === "W" || k === "V") return true; return !!pinOn[k] && (frame === "mf-zone" || pinScope[k] === "both"); }
   var GATHER = { H: { label: "Herb", glyph: "\u273F" }, M: { label: "Ore", glyph: "\u25C6" }, F: { label: "Fishing spot", glyph: "\u2248" }, T: { label: "Treasure", glyph: "\u25A3" } };
   function zoneNodes() { return state && state.nodes || []; }
+  /* Map icons for gathering nodes: the item the node dropped (learned by the addon), else this table by node name. */
+  var NODE_ITEM = {
+    // Herbs: Classic
+    "Peacebloom": 2447, "Silverleaf": 765, "Earthroot": 2449, "Mageroyal": 785, "Briarthorn": 2450, "Stranglekelp": 3820,
+    "Bruiseweed": 2453, "Wild Steelbloom": 3355, "Grave Moss": 3369, "Kingsblood": 3356, "Liferoot": 3357, "Fadeleaf": 3818,
+    "Goldthorn": 3821, "Khadgar's Whisker": 3358, "Wintersbite": 3819, "Firebloom": 4625, "Purple Lotus": 8831,
+    "Arthas' Tears": 8836, "Sungrass": 8838, "Blindweed": 8839, "Ghost Mushroom": 8845, "Gromsblood": 8846,
+    "Golden Sansam": 13464, "Dreamfoil": 13463, "Mountain Silversage": 13465, "Plaguebloom": 13466, "Icecap": 13467,
+    "Black Lotus": 13468, "Bloodthistle": 22710,
+    // Herbs: Burning Crusade
+    "Felweed": 22785, "Dreaming Glory": 22786, "Ragveil": 22787, "Flame Cap": 22788, "Terocone": 22789,
+    "Ancient Lichen": 22790, "Netherbloom": 22791, "Nightmare Vine": 22792, "Mana Thistle": 22793, "Netherdust Bush": 32468,
+    // Herbs: Wrath
+    "Goldclover": 36901, "Adder's Tongue": 36903, "Tiger Lily": 36904, "Lichbloom": 36905, "Icethorn": 36906,
+    "Talandra's Rose": 36907, "Frost Lotus": 36908, "Deadnettle": 37921, "Firethorn": 39970,
+    // Ore (veins and deposits; "Rich", "Small", "Ooze Covered" and similar prefixes are ignored)
+    "Copper Vein": 2770, "Tin Vein": 2771, "Iron Deposit": 2772, "Silver Vein": 2775, "Gold Vein": 2776,
+    "Mithril Deposit": 3858, "Truesilver Deposit": 7911, "Thorium Vein": 10620, "Dark Iron Deposit": 11370,
+    "Incendicite Mineral Vein": 3340, "Lesser Bloodstone Deposit": 4278, "Indurium Mineral Vein": 5833,
+    "Fel Iron Deposit": 23424, "Adamantite Deposit": 23425, "Khorium Vein": 23426, "Nethercite Deposit": 32464,
+    "Cobalt Deposit": 36909, "Titanium Vein": 36910, "Saronite Deposit": 36912
+  };
+  var badIcon = {};   // icon ids the companion couldn't serve: keep the glyph for those
+  window.edgeBadIcon = function (id) { badIcon[id] = 1; };
+  function nodeItem(n) {
+    if (n.kind !== "H" && n.kind !== "M") return 0;
+    var id = n.item || NODE_ITEM[n.name] || NODE_ITEM[String(n.name || "").replace(/^(Rich|Small|Ooze Covered|Hakkari|Large) /, "").replace(/^(Rich|Small) /, "")] || 0;
+    return badIcon[id] ? 0 : id;
+  }
+  function nodeMarker(n, cls, attrs) {
+    var id = nodeItem(n);
+    if (!id) return '<span class="' + cls + '"' + attrs + ">" + GATHER[n.kind].glyph + "</span>";
+    return '<span class="' + cls + ' ic"' + attrs + '><img src="' + BRIDGE + "/icon/" + id + '" alt="" draggable="false" onerror="edgeBadIcon(' + id +
+      ');this.parentNode.classList.remove(\'ic\');this.remove()" /><b>' + GATHER[n.kind].glyph + "</b></span>";
+  }
   function nodeCount(kind) { return zoneNodes().filter(function (n) { return n.kind === kind; }).reduce(function (a, n) { return a + n.pts.length; }, 0); }
   function caps() { return (state && state.pinCaps) || []; }
   function renderPinBar() {
@@ -1166,7 +1201,7 @@ function edgeLinkApp() {
         if (!shownOn("g" + n.kind, pair[0])) return;
         n.pts.forEach(function (pt, pi) {
           var x = r ? r[0] + pt[0] * (r[1] - r[0]) : pt[0], y = r ? r[2] + pt[1] * (r[3] - r[2]) : pt[1];
-          html += '<span class="pi g g' + n.kind + '" data-node="' + gi + "," + pi + '" style="left:' + (x * 100) + "%;top:" + (y * 100) + '%">' + GATHER[n.kind].glyph + "</span>";
+          html += nodeMarker(n, "pi g g" + n.kind, ' data-node="' + gi + "," + pi + '" style="left:' + (x * 100) + "%;top:" + (y * 100) + '%"');
         });
       });
       layer.innerHTML = html;
@@ -1926,7 +1961,7 @@ function edgeLinkApp() {
   // Self-update: when the companion app on this PC carries a newer widget than the one imported into iCUE,
   // load that one instead, so updating EdgeLink updates the panel without importing it again.
   (function () {
-    var WIDGET_VERSION = "1.9.0";   // keep in step with manifest.json
+    var WIDGET_VERSION = "1.9.1";   // keep in step with manifest.json
     window.__edgelinkWidgetVersion = WIDGET_VERSION;   // shown on the version tag
     var started = false;
     function start() { if (!started) { started = true; edgeLinkApp(); } }

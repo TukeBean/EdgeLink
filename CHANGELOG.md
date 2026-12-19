@@ -2,6 +2,16 @@
 
 Each version's section becomes the notes of its GitHub release, and EdgeLink shows those notes on the Edge before you upgrade. Keep the heading format `## <version>`.
 
+## 1.9.1
+
+### New
+- **Item icons for gathering nodes on the map:** herb and ore nodes now show the herb or ore itself (Peacebloom, Copper Ore and so on) instead of a coloured dot, with a green or copper border so herbs and ore still stand apart. The addon learns the item from what each node drops; nodes you learned before this version use a built-in list of Classic, Burning Crusade and Wrath herbs and ores until you gather them again. Fishing spots and treasure keep their symbols.
+- **Check for updates** in the tray menu: asks GitHub right away and always answers — it offers the new version with its notes, says you're up to date, or tells you why the check failed. Works even with `CheckUpdates=false`.
+- **Brightness, contrast and gamma check:** WoW applies these to the whole picture, so anything but the defaults changes the strip's colours and the Edge stops updating. The addon now warns in chat when they aren't at their defaults, and `/edgelink picture reset` puts them back.
+
+### Changed
+- Diagnostics are calmer and more accurate: a strip that looks off for a moment (loading screen, `/reload`, UI fading) is re-checked before EdgeLink blames a colour filter, and the advice now points at in-game filters and injectors instead of Windows HDR or night light (tested: Windows display settings don't affect EdgeLink); "no strip read for…" counts from when WoW started, not from an earlier session; an unchanged result is logged three times and then checked every 30 minutes; and Windows refusing a capture while the screen is locked is logged as harmless.
+
 ## 1.9.0
 
 ### Security
