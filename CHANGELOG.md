@@ -2,6 +2,11 @@
 
 Each version's section becomes the notes of its GitHub release, and EdgeLink shows those notes on the Edge before you upgrade. Keep the heading format `## <version>`.
 
+## 1.9.2
+
+### Fixed
+- **Item icons now come from WoW Forever's own item data.** Forever-only items (Warding Candle, Basic Campfire Kit, Waylaid Crates, farm seeds and so on) showed initials instead of an icon, and some older items could show their Classic-era icon. EdgeLink now asks for Forever's data first, then Classic, then retail. The icon cache is cleared once on first start so every icon is fetched again; this happens in the background as you open tabs.
+
 ## 1.9.1
 
 ### New

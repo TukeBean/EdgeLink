@@ -491,6 +491,9 @@ namespace EdgeLink
 
     // Item icons: itemID -> Wowhead tooltip JSON (icon name) -> zamimg JPEG, cached on disk.
     // Only item IDs leave the PC. A ".none" marker remembers misses for a day.
+    // Wowhead data environments, tried in order: 16 = WoW Forever (has Forever-only items and Forever's own icons),
+    // 4 = Classic, then retail. The cache is tagged with that order; an older cache is cleared once so its
+    // Classic-era icons and misses are fetched again from Forever's data.
     public class IconCache
     {
         readonly string dir;
@@ -498,12 +501,25 @@ namespace EdgeLink
         static readonly System.Text.RegularExpressions.Regex IconRx =
             new System.Text.RegularExpressions.Regex("\"icon\"\\s*:\\s*\"([A-Za-z0-9_\\-]+)\"");
         public long Fetched, Failed;
+        static readonly string[] Envs = new string[] { "?dataEnv=16", "?dataEnv=4", "" };
+        const string CacheTag = "envs=16,4,retail";
 
         public IconCache(string cacheDir)
         {
             dir = cacheDir;
             Directory.CreateDirectory(dir);
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+            try
+            {
+                string tagFile = Path.Combine(dir, "cache.tag");
+                if (!File.Exists(tagFile) || File.ReadAllText(tagFile).Trim() != CacheTag)
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*.jpg")) { try { File.Delete(f); } catch { } }
+                    foreach (string f in Directory.GetFiles(dir, "*.none")) { try { File.Delete(f); } catch { } }
+                    File.WriteAllText(tagFile, CacheTag);
+                }
+            }
+            catch { }
         }
 
         object LockFor(string id)
@@ -538,8 +554,7 @@ namespace EdgeLink
             {
                 if (File.Exists(jpg)) return File.ReadAllBytes(jpg);
                 if (File.Exists(none) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(none)).TotalHours < 24) return null;
-                string[] envs = new string[] { "?dataEnv=4", "" }; // classic data first, then retail
-                foreach (string env in envs)
+                foreach (string env in Envs)
                 {
                     try
                     {
